@@ -1,0 +1,7 @@
+# Normalize everything to LF in the repo and on checkout.
+# The init-db / Keycloak / entrypoint shell scripts run inside Linux
+# containers — CRLF would break them ("bad interpreter / no such file").
+* text=auto eol=lf
+
+# Never alter the demo signing key.
+*.pem binary

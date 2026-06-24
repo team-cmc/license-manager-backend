@@ -1,0 +1,17 @@
+# ── Local config & runtime ──────────────────────────────────────────
+.env
+.env.local
+pgdata/
+node_modules/
+*.log
+logs/
+
+# ── Signing keys ────────────────────────────────────────────────────
+# offline_private.pem is the PUBLIC *demo* key pair. It is ignored here so it
+# never lands in the internal module repo. When you publish the STANDALONE
+# backend repo, commit the demo key (git add -f license-service/keys/offline_private.pem)
+# so the quickstart signs out of the box — it is public by design and the README
+# tells buyers to replace it. Your PRODUCTION key must NEVER be committed anywhere.
+license-service/keys/offline_private.pem
+*_prod*.pem
+production*.pem

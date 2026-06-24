@@ -1,0 +1,129 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# License Manager — Docker Quickstart
+# Services: postgres · keycloak · keycloak-init (one-shot) · license-service
+#
+# Usage:
+#   cp .env.example .env
+#   docker compose up -d
+#   → Press Play in Unity (SampleLicenseConfig already points here)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Database ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:15
+    # Exposed on the host loopback so you can inspect the demo data with a GUI
+    # (DBeaver/psql at localhost:5433). Port 5433 avoids clashing with a local
+    # Postgres already on 5432; 127.0.0.1 keeps it off your LAN.
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: ${KEYCLOAK_DB_USER}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      POSTGRES_DB: keycloak
+      PG_LICENSE_SERVICE_USER: ${PG_LICENSE_SERVICE_USER}
+      PG_LICENSE_SERVICE_PASSWORD: ${PG_LICENSE_SERVICE_PASSWORD}
+      PG_LICENSE_SERVICE_DB: ${PG_LICENSE_SERVICE_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db:/docker-entrypoint-initdb.d
+    networks:
+      - lm_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KEYCLOAK_DB_USER} -d keycloak"]
+      interval: 5s
+      retries: 10
+
+  # ── Keycloak ──────────────────────────────────────────────────────────────
+  keycloak:
+    build: ./keycloak
+    container_name: keycloak-service
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_ADMIN}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./keycloak/realm-demo.json:/opt/keycloak/data/import/realm-demo.json:ro
+    networks:
+      - lm_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The Keycloak 26 image (UBI minimal) does not ship curl, so curl-based checks
+      # always fail regardless of port. Use a raw TCP probe instead — it fires as soon
+      # as Keycloak starts listening on 8080, which is all we need here.
+      # init-keycloak.sh then polls /realms/demo itself before touching the admin API.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # ── Keycloak Init (one-shot user creation) ────────────────────────────────
+  keycloak-init:
+    image: alpine:3.19
+    command: ["/bin/sh", "/scripts/init-keycloak.sh"]
+    environment:
+      KC_URL: http://keycloak-service:8080
+      KC_ADMIN: ${KC_ADMIN}
+      KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
+      DEMO_USERNAME: ${DEMO_USERNAME}
+      DEMO_PASSWORD: ${DEMO_PASSWORD}
+      DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD}
+    volumes:
+      - ./keycloak/init-keycloak.sh:/scripts/init-keycloak.sh:ro
+    networks:
+      - lm_network
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    restart: "no"
+
+  # ── License Service ───────────────────────────────────────────────────────
+  license-service:
+    build: ./license-service
+    container_name: license-service
+    ports:
+      - "3001:3000"          # SampleLicenseConfig uses http://localhost:3001/api/license
+    environment:
+      KC_URL: http://keycloak-service:8080
+      KC_ISSUER: http://keycloak-service:8080/realms/demo
+      KC_REALM: demo
+      KC_ADMIN_CLIENT_ID: ${KC_LICENSE_SERVICE_CLIENT}
+      KC_ADMIN_CLIENT_SECRET: ${KC_LICENSE_SERVICE_SECRET}
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${PG_LICENSE_SERVICE_USER}
+      PGPASSWORD: ${PG_LICENSE_SERVICE_PASSWORD}
+      PGDB: ${PG_LICENSE_SERVICE_DB}
+      OFFLINE_PRIVATE_KEY_PATH: /app/keys/offline_private.pem
+    volumes:
+      - ./license-service/keys:/app/keys:ro
+    networks:
+      - lm_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  lm_network:
+    driver: bridge
+
+volumes:
+  pgdata:
